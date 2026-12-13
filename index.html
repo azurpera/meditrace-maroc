@@ -181,6 +181,10 @@ pre.code{background:#0f2234;color:#d7e6f5;padding:14px;border-radius:8px;overflo
    Ne constitue pas une autorisation réglementaire.
    ===================================================================== */
 const APP_NAME='MEDI-TRACE MAROC';
+const FIREBASE_CONFIG={apiKey:"AIzaSyC1NDijuHF4vpk3pmQQeOUk7C-Eua2o-yQ",authDomain:"meditrace-maroc.firebaseapp.com",projectId:"meditrace-maroc",storageBucket:"meditrace-maroc.firebasestorage.app",messagingSenderId:"722336654221",appId:"1:722336654221:web:79d115a1ef24dd1b3b93c4"};
+const GOOGLE_CLIENT_ID='722336654221-miv18i1iv2j0m27qfpo7hthebc7imau7.apps.googleusercontent.com';
+const ADMIN_EMAIL='azurpera@gmail.com';
+const ONLINE=!!FIREBASE_CONFIG.apiKey&&localStorage.getItem('meditrace_mode')!=='demo';
 const LS_KEY='meditrace_db_v1', SS_KEY='meditrace_session_v1';
 const DISCLAIMER="MEDI-TRACE MAROC est un outil informatique de gestion et de traçabilité. Il ne constitue pas une autorisation réglementaire et ne remplace ni les documents officiels, ni les contrôles, validations ou procédures exigés par la législation marocaine.";
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
@@ -380,7 +384,8 @@ function missingDocs(r){
     if(active&&!ok)out.push(type)});return out}
 function runCompliance(){
   if(!DB)return;const S=DB.settings,t=today(),found=new Map();
-  const A=(key,type,sev,orgs,entity,eid,msg)=>found.set(key,{key,type,sev,orgs:[...new Set(orgs.filter(Boolean))],entity,entity_id:eid,message:msg});
+  const mineA=o=>!ONLINE||isSuper()||(o||[]).includes(U?.org_id);
+  const A=(key,type,sev,orgs,entity,eid,msg)=>found.set(key,{key,type,sev,orgs:[...new Set(orgs.filter(Boolean))].sort(),entity,entity_id:eid,message:msg});
   DB.provider_authorizations.forEach(a=>{const org=byId('service_providers',a.provider_id)?.org_id;if(!a.expires_at||a.status==='retiree')return;const left=daysBetween(t,a.expires_at);
     if(left<0)A('auth_exp:'+a.id,'autorisation_expiree','high',[org,'org_adm'],'authorization',a.id,`Autorisation ${a.number} (${AUTH_TYPES[a.type]||a.type}) expirée depuis le ${fmtDate(a.expires_at)}.`);
     else if(left<=S.renewal_notice_days)A('auth_ren:'+a.id,'autorisation_renouvellement','medium',[org,'org_adm'],'authorization',a.id,`Autorisation ${a.number} : échéance le ${fmtDate(a.expires_at)} (J-${left}). Le décret 2-09-139, art. 10, prévoit une demande de renouvellement au moins 3 mois avant l'expiration.`)});
@@ -404,10 +409,10 @@ function runCompliance(){
     if(!inReq&&age>S.declaration_no_request_days)A('nreq:'+d.id,'declaration_sans_demande','low',[d.org_id],'declaration',d.id,`Déclaration ${d.ref} validée depuis ${age} jours sans demande de collecte.`);
     const st=DB.storage_records.find(s=>s.declaration_id===d.id);if(st&&st.qty_taken<st.qty_declared&&daysBetween(st.stored_since,t)>S.storage_alert_days)A('stk:'+d.id,'stock_ancien','medium',[d.org_id],'declaration',d.id,`Déclaration ${d.ref} : reste ${fmtNum(st.qty_declared-st.qty_taken)} ${st.unit} déclaré en stock depuis ${daysBetween(st.stored_since,t)} jours (seuil paramétré : ${S.storage_alert_days} j).`)});
   const ex=DB.compliance_alerts;
-  found.forEach((a,k)=>{const e=ex.find(x=>x.key===k&&x.nature==='alerte_documentaire');
-    if(!e){const n=insert('compliance_alerts',{...a,nature:'alerte_documentaire',status:'ouverte'});if(a.sev==='high')notify(a.orgs.filter(o=>o!=='org_adm'),'compliance.view',`Alerte documentaire : ${a.message}`,'#/compliance')}
+  found.forEach((a,k)=>{if(!mineA(a.orgs))return;const e=ex.find(x=>x.key===k&&x.nature==='alerte_documentaire');
+    if(!e){const n=insert('compliance_alerts',{id:'al_'+h53(a.key),...a,nature:'alerte_documentaire',status:'ouverte'});if(a.sev==='high')notify(a.orgs.filter(o=>o!=='org_adm'),'compliance.view',`Alerte documentaire : ${a.message}`,'#/compliance')}
     else{if(e.status==='resolue_auto')e.status='ouverte';e.message=a.message;e.sev=a.sev;e.orgs=a.orgs}});
-  ex.forEach(e=>{if(e.nature==='alerte_documentaire'&&e.key&&!found.has(e.key)&&e.status!=='resolue_auto'&&e.status!=='resolue'){e.status='resolue_auto';e.resolved_at=now()}})}
+  ex.forEach(e=>{if(!mineA(e.orgs))return;if(e.nature==='alerte_documentaire'&&e.key&&!found.has(e.key)&&e.status!=='resolue_auto'&&e.status!=='resolue'){e.status='resolue_auto';e.resolved_at=now()}})}
 /* ================= Logique métier (workflows + permissions + audit) ================= */
 const Dom={};
 const hist=(o,action,from,to,comment)=>{(o.history=o.history||[]).push({ts:now(),user:U?.full_name||'Système',action,from,to,comment:comment||''})};
@@ -730,6 +735,7 @@ function loginView(v){const b=$('#loginBox');if(!b)return;
   const demo=DB.profiles.filter(p=>p.demo);
   b.innerHTML=`<h2>Connexion</h2><p class="muted">Accédez à votre espace sécurisé.</p><form id="loginForm">${fld({n:'email',l:t('email'),t:'email',req:true,attrs:'autocomplete="username"'})}${fld({n:'pw',l:t('password'),t:'password',req:true,attrs:'autocomplete="current-password"'})}<div class="err" id="lerr"></div><button class="btn" style="width:100%;justify-content:center">${t('login')}</button></form>
   <p class="small"><a data-act="loginview" data-v="invite">J'ai un code d'invitation</a> · Langue : ${['fr','en','ar'].map(l=>`<a data-act="lang" data-l="${l}" style="${l===LANG?'font-weight:700':''}">${l.toUpperCase()}</a>`).join(' | ')}</p>
+  ${FIREBASE_CONFIG.apiKey?`<p class="small"><a data-act="setmode" data-m="online">Passer en mode en ligne (Firebase)</a></p>`:''}
   ${demo.length?`<hr style="border:0;border-top:1px solid var(--border)"><div class="small muted"><b>Comptes de démonstration</b> (mot de passe : <span class="mono">Demo@2026</span>) — toutes les données sont fictives</div><div class="demo-accts">${demo.map(p=>`<button type="button" data-act="demologin" data-e="${esc(p.email)}"><b>${esc(ROLES[roleOfId(p.id)])}</b>${esc(orgName(p.org_id).replace(/\s*\((fictif|fictive|démo|prestataire fictif)\)/i,''))}</button>`).join('')}</div>`:''}`;
   $('#loginForm').onsubmit=async e=>{e.preventDefault();const d=formData(e.target);try{await doLogin(d.email,d.pw);location.hash='#/dashboard';boot()}catch(x){$('#lerr').textContent=x.message}}}
 const roleOfId=id=>DB.user_roles.find(r=>r.user_id===id)?.role;
@@ -744,6 +750,7 @@ document.addEventListener('click',async e=>{
   const tr=e.target.closest('tr[data-href]');if(tr&&!e.target.closest('a,button,input,select'))location.hash=tr.dataset.href});
 document.addEventListener('input',e=>{const el=e.target.closest('[data-filter]');if(!el)return;const[p,k]=el.dataset.filter.split(':');(STATE.f[p]=STATE.f[p]||{})[k]=el.value;
   clearTimeout(ACT._t);ACT._t=setTimeout(()=>{render();const n=$(`[data-filter="${el.dataset.filter}"]`);if(n&&el.type==='search'){n.focus();n.setSelectionRange(n.value.length,n.value.length)}},el.type==='search'?250:0)});
+ACT.setmode=d=>{localStorage.setItem('meditrace_mode',d.m);sessionStorage.clear();location.reload()};
 ACT.tab=d=>{STATE.tab[d.page]=d.tab;render()};
 ACT.burger=()=>document.body.classList.toggle('nav-open');
 ACT.loginview=d=>loginView(d.v);
@@ -804,7 +811,7 @@ function orgDetail(id){const o=orgOf(id);if(!o||!scope().has(id))return notice('
   ${prov?`<div class="card" style="margin-top:16px"><h3>Autorisations déclarées</h3>${tbl([{h:'Type',f:a=>AUTH_TYPES[a.type]},{h:'N°',f:a=>esc(a.number)},{h:'Expiration',f:a=>fmtDate(a.expires_at)}],DB.provider_authorizations.filter(a=>a.provider_id===prov.id&&a.status!=='retiree'))}</div>`:''}`}
 function orgForm(o){const sup=isSuper();return(sup?fld({n:'name',l:'Raison sociale',req:true,v:o?.name})+`<div class="frow">${fld({n:'type',l:'Type',t:'select',o:ORG_TYPES.filter(t=>t.code!=='platform'||o?.type==='platform').map(t=>[t.code,t.label]),v:o?.type||'hospital_public'})}${fld({n:'code',l:'Code court',v:o?.code||'',attrs:o?'disabled':'maxlength="6"',hint:'3-6 lettres, utilisé dans les références'})}</div>`:fld({n:'name',l:'Raison sociale',req:true,v:o?.name}))+
   `<div class="frow">${fld({n:'region',l:'Région',t:'select',o:['',...REGIONS],v:o?.region})}${fld({n:'city',l:'Ville',v:o?.city})}</div>${fld({n:'address',l:'Adresse',v:o?.address})}<div class="frow">${fld({n:'contact_email',l:'E-mail de contact',t:'email',v:o?.contact_email})}${fld({n:'phone',l:'Téléphone',v:o?.phone})}</div><div class="frow">${fld({n:'ice',l:'ICE',v:o?.ice})}${fld({n:'if_no',l:'Identifiant fiscal',v:o?.if_no})}${fld({n:'rc',l:'RC',v:o?.rc})}</div>`+(sup&&o?fld({n:'active',l:'Organisation active',t:'checkbox',v:o.active}):'')+(sup&&!o?`<hr><b>Premier administrateur (optionnel)</b><div class="frow">${fld({n:'admin_name',l:'Nom complet'})}${fld({n:'admin_email',l:'E-mail',t:'email'})}</div>`:'')}
-ACT.orgNew=()=>modal({title:'Nouvelle organisation',body:orgForm(),onSubmit:async d=>{const o=Dom.orgSave(d);if(d.admin_email){const p=Dom.userInvite({org_id:o.id,email:d.admin_email,full_name:d.admin_name||d.admin_email,role:o.type==='platform'?'facility_admin':'facility_admin'});setTimeout(()=>showInvite(p),100)}toast('Organisation créée.','ok');render()}});
+ACT.orgNew=()=>modal({title:'Nouvelle organisation',body:orgForm(),onSubmit:async d=>{const o=Dom.orgSave(d);if(d.admin_email){const p=await Dom.userInvite({org_id:o.id,email:d.admin_email,full_name:d.admin_name||d.admin_email,role:o.type==='platform'?'facility_admin':'facility_admin'});setTimeout(()=>showInvite(p),100)}toast('Organisation créée.','ok');render()}});
 ACT.orgEdit=d=>{const o=orgOf(d.id);modal({title:'Modifier '+o.name,body:orgForm(o),onSubmit:async f=>{if(o.type==='platform'&&f.active===false)throw new Error('Organisation plateforme non désactivable.');Dom.orgSave({...f,type:isSuper()?f.type:o.type},d.id);toast('Enregistré.','ok');render()}})};
 
 /* ================= Référentiel déchets ================= */
@@ -1085,7 +1092,7 @@ ACT.rptXls=()=>download(REPORT_LAST.title.replace(/\W+/g,'_')+'.xls',toXLS(REPOR
 ACT.rptCsv=()=>download(REPORT_LAST.title.replace(/\W+/g,'_')+'.csv',toCSV(REPORT_LAST.head,rptRows()),'text/csv;charset=utf-8');
 
 /* ================= Paramètres ================= */
-Pages.settings=()=>{const tabs=[['org','Organisation']];if(can('users.manage'))tabs.push(['users','Utilisateurs']);if(can('perms.manage'))tabs.push(['roles','Rôles et permissions']);tabs.push(['sec','Sécurité et sessions']);if(can('audit.view'))tabs.push(['audit',"Journal d'audit"]);if(can('compliance.manage')||isSuper())tabs.push(['alerts','Seuils d\'alerte']);if(can('system.manage'))tabs.push(['sys','Système et sauvegarde']);
+Pages.settings=()=>{const tabs=[['org','Organisation']];if(can('users.manage'))tabs.push(['users','Utilisateurs']);if(can('perms.manage'))tabs.push(['roles','Rôles et permissions']);tabs.push(['sec','Sécurité et sessions']);if(can('audit.view'))tabs.push(['audit',"Journal d'audit"]);if(can('compliance.manage')||isSuper())tabs.push(['alerts','Seuils d\'alerte']);if(can('system.manage'))tabs.push(['sys','Système et sauvegarde']);if(ONLINE&&(can('users.manage')||isSuper()))tabs.push(['google','Google Drive / Sheets']);
   let tab=STATE.tab.settings||'org';if(!tabs.some(x=>x[0]===tab))tab='org';let body='';
   if(tab==='org'){const o=myOrg();body=`<div class="card"><h3>${esc(o.name)} ${fict(o)}</h3><dl class="kv"><dt>Type</dt><dd>${esc(orgType(o.type).label)}</dd><dt>Code</dt><dd>${esc(o.code)}</dd><dt>Adresse</dt><dd>${esc(o.address||'—')} ${esc(o.city||'')}</dd><dt>Région</dt><dd>${esc(o.region||'—')}</dd><dt>Contact</dt><dd>${esc(o.contact_email||'—')} ${esc(o.phone||'')}</dd><dt>ICE / IF / RC</dt><dd>${esc(o.ice||'—')} / ${esc(o.if_no||'—')} / ${esc(o.rc||'—')}</dd></dl>${can('users.manage')?`<button class="btn" data-act="orgEdit" data-id="${o.id}">${ico('edit')} Modifier</button>`:''}</div>`}
   if(tab==='users'){const us=DB.profiles.filter(p=>isSuper()||p.org_id===U.org_id);body=`<div class="toolbar"><div class="sp"></div><button class="btn" data-act="userInvite">${ico('plus')} Inviter un utilisateur</button></div><div class="card">${tbl([{h:'Nom',f:u=>`<b>${esc(u.full_name)}</b><div class="small muted">${esc(u.email)}</div>`},{h:'Organisation',f:u=>esc(orgName(u.org_id))},{h:'Rôle',f:u=>esc(ROLES[roleOfId(u.id)])},{h:'Statut',f:u=>stBadge({active:['Actif','green'],inactive:['Désactivé','gray'],invited:['Invité','amber']},u.status)},{h:'Dernière connexion',f:u=>fmtDT(u.last_login)},{h:'',f:u=>`<button class="btn sm sec" data-act="userEdit" data-id="${u.id}">${ico('edit')}</button>`}],us)}</div>`}
@@ -1096,11 +1103,12 @@ Pages.settings=()=>{const tabs=[['org','Organisation']];if(can('users.manage'))t
   if(tab==='audit'){const q=flt('aud','q');const rows=DB.audit_logs.filter(l=>(isSuper()||scope().has(l.org_id))&&match(q,l.user_name,l.action,l.detail,l.entity)).slice(-400).reverse();
     body=`<div class="notice">Journal chaîné (chaque entrée contient l'empreinte de la précédente) : aucune action de l'interface ne permet de modifier ou supprimer une entrée. En production (Supabase), l'immuabilité est garantie par RLS et déclencheurs SQL (voir schéma).</div><div class="toolbar">${searchBox('aud')}<div class="sp"></div><button class="btn sec" data-act="auditVerify">${ico('shield')} Vérifier l'intégrité</button><button class="btn sec" data-act="auditCsv">${ico('download')} CSV</button></div><div class="card">${tbl([{h:'Date',f:l=>fmtDT(l.ts)},{h:'Utilisateur',f:l=>esc(l.user_name)},{h:'Organisation',f:l=>esc(orgName(l.org_id))},{h:'Action',f:l=>esc(l.action)},{h:'Objet',f:l=>esc(l.entity)},{h:'Détail',f:l=>esc(l.detail).slice(0,100)},{h:'Empreinte',f:l=>`<span class="mono">${l.hash.slice(0,8)}</span>`}],rows)}</div>`}
   if(tab==='alerts'){const s=DB.settings;const nf=(n,l,h)=>fld({n,l,t:'number',v:s[n],hint:h});body=`<div class="card"><div class="notice warn">Valeurs par défaut <b>paramétrables et à valider par l'administrateur</b> selon les obligations applicables. Seules les références du décret 2-09-139 explicitement citées (art. 10 : préavis de renouvellement de 3 mois ; art. 17 : retard de 2 jours) ont servi de base.</div><form id="setForm"><div class="frow">${nf('storage_alert_days','Ancienneté de stock déclaré (jours)')}${nf('expiry_notice_days',"Préavis d'expiration des documents (jours)")}${nf('renewal_notice_days',"Préavis de renouvellement d'autorisation (jours)",'Art. 10 : 3 mois ≈ 90 j')}${nf('contract_notice_days',"Préavis d'échéance des contrats (jours)")}${nf('transport_delay_days','Retard de transport (jours)','Art. 17 : 2 jours')}${nf('unclosed_request_days','Collecte non clôturée (jours)')}${nf('certificate_missing_days','Certificat final manquant (jours)')}${nf('declaration_no_request_days','Déclaration sans demande (jours)')}${nf('tva_rate','TVA par défaut (%)')}${nf('session_idle_min',"Expiration de session (minutes)")}${nf('max_file_mb','Taille max. fichier (Mo)')}</div>${fld({n:'separation_validation',l:'Séparation des tâches : interdire de valider sa propre déclaration',t:'checkbox',v:s.separation_validation})}<button class="btn" type="button" data-act="setSave">${t('save')}</button></form></div>`}
+  if(tab==='google')body=googleTab();
   if(tab==='sys'){const size=(JSON.stringify(DB).length/1024).toFixed(0);body=`<div class="grid g2"><div class="card"><h3>Sauvegarde</h3><p class="muted">Base locale : ${size} Ko (les fichiers sont dans IndexedDB et ne sont pas inclus dans l'export JSON).</p><div class="btnrow"><button class="btn" data-act="dbExport">${ico('download')} Exporter la base (JSON)</button><button class="btn sec" data-act="dbImport">${ico('upload')} Restaurer</button><button class="btn danger" data-act="dbReset">Réinitialiser la démo</button></div></div>
    <div class="card"><h3>Déploiement Supabase</h3><p class="muted">Cette version autonome stocke les données dans le navigateur (localStorage + IndexedDB). Le schéma PostgreSQL complet — tables, index, contraintes, RLS, journal d'audit immuable et stockage privé — est fourni pour la mise en production.</p><button class="btn" data-act="sqlShow">${ico('file')} Voir / télécharger le schéma SQL</button></div></div>
    <div class="card" style="margin-top:16px"><h3>Accès explicites des auditeurs et lecteurs externes</h3>${tbl([{h:'Utilisateur',f:u=>esc(u.full_name)},{h:'Rôle',f:u=>esc(ROLES[roleOfId(u.id)])},{h:'Organisations autorisées',f:u=>DB.organization_members.filter(m=>m.user_id===u.id&&m.scope==='grant'&&m.status==='active').map(m=>esc(orgName(m.org_id))).join(', ')||'<span class="muted">Aucune</span>'},{h:'',f:u=>`<button class="btn sm sec" data-act="grantEdit" data-id="${u.id}">Gérer</button>`}],DB.profiles.filter(p=>['auditor','external_reader'].includes(roleOfId(p.id))))}</div>`}
   return pageHead(t('settings'),'Organisation, utilisateurs, sécurité et système')+tabsHtml('settings',tabs,tab)+body};
-ACT.userInvite=()=>{const orgs=isSuper()?DB.organizations:[myOrg()];modal({title:'Inviter un utilisateur',body:fld({n:'full_name',l:'Nom complet',req:true})+fld({n:'email',l:'Adresse e-mail',t:'email',req:true})+`<div class="frow">${isSuper()?fld({n:'org_id',l:'Organisation',t:'select',o:orgs.map(o=>[o.id,o.name])}):''}${fld({n:'role',l:'Rôle',t:'select',o:Object.entries(ROLES).filter(([k])=>isSuper()||k!=='super_admin')})}</div>`,submit:'Créer l\'invitation',onSubmit:async f=>{const p=Dom.userInvite(f);render();setTimeout(()=>showInvite(p),80)}})};
+ACT.userInvite=()=>{const orgs=isSuper()?DB.organizations:[myOrg()];modal({title:'Inviter un utilisateur',body:fld({n:'full_name',l:'Nom complet',req:true})+fld({n:'email',l:'Adresse e-mail',t:'email',req:true})+`<div class="frow">${isSuper()?fld({n:'org_id',l:'Organisation',t:'select',o:orgs.map(o=>[o.id,o.name])}):''}${fld({n:'role',l:'Rôle',t:'select',o:Object.entries(ROLES).filter(([k])=>isSuper()||k!=='super_admin')})}</div>`,submit:'Créer l\'invitation',onSubmit:async f=>{const p=await Dom.userInvite(f);render();setTimeout(()=>showInvite(p),80)}})};
 ACT.userEdit=d=>{const u=userOf(d.id);modal({title:u.full_name,size:'sm',body:fld({n:'full_name',l:'Nom',v:u.full_name})+fld({n:'role',l:'Rôle',t:'select',o:Object.entries(ROLES).filter(([k])=>isSuper()||k!=='super_admin'),v:roleOfId(u.id)})+(u.status!=='invited'?fld({n:'status',l:'Statut',t:'select',o:[['active','Actif'],['inactive','Désactivé']],v:u.status}):`<div class="notice">Invitation en attente — code : <b class="mono">${esc(u.invite_code)}</b></div>`)+`<button type="button" class="btn sm sec" data-act="userReinvite" data-id="${u.id}">Réinitialiser l'accès (nouveau code)</button>`,onSubmit:async f=>{Dom.userUpdate(d.id,f);render()}})};
 ACT.userReinvite=async d=>{const c=await Dom.userReinvite(d.id);MODALS.slice().forEach(m=>m.close());render();showInvite(userOf(d.id))};
 ACT.permSave=()=>{const f=$('#permForm');const perms=$$('input[name=p]:checked',f).map(x=>x.value);Dom.permsSave(f.dataset.role,perms);toast('Permissions enregistrées.','ok')};
@@ -1211,6 +1219,227 @@ insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types) v
 create policy doc_obj_read on storage.objects for select using(bucket_id='documents' and ((storage.foldername(name))[1])::uuid in(select org_scope()));
 create policy doc_obj_write on storage.objects for insert with check(bucket_id='documents' and ((storage.foldername(name))[1])::uuid=auth_org() and has_perm('docs.upload'));
 `;
+/* =====================================================================
+   MODE EN LIGNE : Firebase Auth + Firestore (temps réel), Google Drive, Google Sheets
+   Les fonctions du mode local sont remplacées au chargement si ONLINE.
+   ===================================================================== */
+const FB_VER='10.12.2';
+const GSCOPES='https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/spreadsheets';
+let FB=null,SIGNED_OUT=false;
+async function fbInit(){if(FB)return FB;const b=`https://www.gstatic.com/firebasejs/${FB_VER}/`;
+  const[A,AU,FS]=await Promise.all([import(b+'firebase-app.js'),import(b+'firebase-auth.js'),import(b+'firebase-firestore.js')]);
+  const app=A.initializeApp(FIREBASE_CONFIG);FB={A,AU,FS,app,auth:AU.getAuth(app),fs:FS.getFirestore(app)};return FB}
+const stable=v=>JSON.stringify(v,(k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.keys(x).sort().reduce((o,kk)=>(o[kk]=x[kk],o),{}):x);
+const clean=o=>JSON.parse(JSON.stringify(o));
+function fbErr(e){const c=e&&e.code||'';return({'auth/invalid-credential':'Identifiants invalides.','auth/wrong-password':'Identifiants invalides.','auth/user-not-found':'Identifiants invalides.','auth/invalid-email':'Adresse e-mail invalide.','auth/too-many-requests':'Trop de tentatives : réessayez plus tard ou réinitialisez le mot de passe.','auth/network-request-failed':'Réseau indisponible.','auth/email-already-in-use':'Cette adresse e-mail possède déjà un compte.','auth/weak-password':'Mot de passe trop faible (6 caractères minimum).','auth/operation-not-allowed':"La connexion par e-mail/mot de passe n'est pas activée dans Firebase.",'auth/requires-recent-login':'Reconnectez-vous puis réessayez.','permission-denied':"Écriture refusée par les règles de sécurité Firestore."}[c])||(e&&e.message)||String(e)}
+
+/* ---------- Visibilité (équivalent RLS côté données) ---------- */
+const GLOBAL_COL={organizations:'organizations',waste_categories:'waste_categories',regulatory_references:'regulatory_references',permissions:'permissions',service_providers:'service_providers',provider_authorizations:'provider_authorizations'};
+const ORG_TABLES=['waste_declarations','declaration_documents','storage_records','collection_requests','collection_records','transport_records','reception_records','treatment_records','final_certificates','contracts','invoices','payments','clients','prestations','compliance_alerts','audit_logs','notifications','trace_events','documents','inspections','login_history'];
+const reqVis=r=>{const s=[r.org_id];if(r.status!=='brouillon')s.push(r.provider_org_id);if(r.treatment_org_id&&['planifiee','prise_en_charge','cloturee'].includes(r.status))s.push(r.treatment_org_id);return s};
+const declVis=d=>{const s=new Set([d.org_id]);DB.collection_requests.forEach(r=>{if(r.declaration_ids.includes(d.id))reqVis(r).forEach(o=>s.add(o))});return[...s]};
+function visOrgs(tb,r){const u=a=>[...new Set(a.filter(Boolean))].sort();
+  switch(tb){
+   case'waste_declarations':return u(declVis(r));case'collection_requests':return u(reqVis(r));
+   case'collection_records':case'transport_records':case'reception_records':case'treatment_records':case'final_certificates':{const q=byId('collection_requests',r.request_id);return u(q?reqVis(q):[r.org_id])}
+   case'storage_records':case'declaration_documents':case'trace_events':{const d=byId('waste_declarations',r.declaration_id);return u(d?declVis(d):[r.org_id])}
+   case'documents':return u([r.org_id,...(r.shared_with||[])]);case'contracts':return u([r.provider_org_id,r.org_id]);
+   case'invoices':return u([r.issuer_org_id,r.status!=='brouillon'?r.client_org_id:null]);
+   case'payments':{const i=byId('invoices',r.invoice_id);return i?u([i.issuer_org_id,i.status!=='brouillon'?i.client_org_id:null]):[]}
+   case'compliance_alerts':return u(r.orgs||[]);case'notifications':return u([r.org_id,r.sender_org]);
+   default:return u([r.org_id])}}
+const grantsOf=id=>DB.organization_members.filter(m=>m.user_id===id&&m.scope==='grant'&&m.status==='active').map(m=>m.org_id).sort();
+function docsFor(tb,r){
+  if(tb==='profiles'){const pub=clean({id:r.id,email:r.email,full_name:r.full_name,phone:r.phone||'',org_id:r.org_id,status:r.status,last_login:r.last_login||null,role:roleOfId(r.id),grants:grantsOf(r.id),created_at:r.created_at||null});
+    return[{path:['users',r.id],data:pub},{path:['orgs',r.org_id,'profiles',r.id],data:{...pub,_vis:[r.org_id]}}]}
+  if(GLOBAL_COL[tb]){const d=clean(r);if(tb==='provider_authorizations')d.org_id=byId('service_providers',r.provider_id)?.org_id||null;return[{path:[GLOBAL_COL[tb],r.id],data:d}]}
+  const vis=visOrgs(tb,r);return vis.map(o=>({path:['orgs',o,tb,r.id],data:{...clean(r),_vis:vis}}))}
+
+/* ---------- Synchronisation ---------- */
+const Sync={synced:new Map(),timer:null,busy:false,again:false,hold:0,unsubs:[],warned:false,
+  mark(tb,r){docsFor(tb,r).forEach(d=>this.synced.set(d.path.join('/'),stable(d.data)))},
+  baseline(){[...Object.keys(GLOBAL_COL),'profiles',...ORG_TABLES].forEach(tb=>DB[tb].forEach(r=>this.mark(tb,r)));this.synced.set('meta/settings',stable(DB.settings))},
+  schedule(){clearTimeout(this.timer);this.timer=setTimeout(()=>this.push(),500)},
+  async push(){if(!FB||!U&&!this.force)return;if(this.hold>0||this.busy){this.again=true;return}
+    this.busy=true;try{const{FS,fs}=FB;const ops=[];
+      [...Object.keys(GLOBAL_COL),'profiles',...ORG_TABLES].forEach(tb=>DB[tb].forEach(r=>{if(tb==='audit_logs'&&!r.org_id)return;docsFor(tb,r).forEach(d=>{const k=d.path.join('/'),h=stable(d.data);if(this.synced.get(k)!==h)ops.push({k,h,path:d.path,data:d.data})})}));
+      if(isSuper()||this.force){const h=stable(DB.settings);if(this.synced.get('meta/settings')!==h)ops.push({k:'meta/settings',h,path:['meta','settings'],data:clean(DB.settings)})}
+      let failed=0;for(let i=0;i<ops.length;i+=400){const chunk=ops.slice(i,i+400);
+        try{const b=FS.writeBatch(fs);chunk.forEach(o=>b.set(FS.doc(fs,...o.path),o.data));await b.commit();chunk.forEach(o=>this.synced.set(o.k,o.h))}
+        catch(e){for(const o of chunk){try{await FS.setDoc(FS.doc(fs,...o.path),o.data);this.synced.set(o.k,o.h)}catch(e2){failed++;this.synced.set(o.k,o.h);console.warn('écriture refusée',o.k,e2.code)}}}}
+      if(failed&&!this.warned){this.warned=true;toast(`${failed} enregistrement(s) refusé(s) par les règles de sécurité (voir console).`,'err')}
+    }finally{this.busy=false;if(this.again){this.again=false;this.schedule()}}}};
+let _uiT=null;function uiRefresh(){clearTimeout(_uiT);_uiT=setTimeout(()=>{if(!U)return;_cache={};refreshBell();const a=document.activeElement;if(MODALS.length||(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&a.closest('#view')))return;render()},400)}
+function upsert(tb,data){const arr=DB[tb];const i=arr.findIndex(x=>x.id===data.id);if(i<0){arr.push(tb==='audit_logs'?Object.freeze(data):data);return data}
+  const ex=arr[i];if(stable(ex)===stable(data))return ex;if(Object.isFrozen(ex))return ex;Object.keys(ex).forEach(k=>delete ex[k]);Object.assign(ex,data);return ex}
+function applyDoc(tb,data,id){const vis=data._vis;delete data._vis;data.id=data.id||id;
+  if(tb==='profiles'){const role=data.role,grants=data.grants||[];delete data.role;delete data.grants;const p=upsert('profiles',data);
+    const ur=DB.user_roles.find(r=>r.user_id===p.id);if(ur)ur.role=role;else DB.user_roles.push({id:uid('ur'),user_id:p.id,role});
+    if(!DB.organization_members.some(m=>m.user_id===p.id&&m.scope==='member'))DB.organization_members.push({id:uid('om'),user_id:p.id,org_id:p.org_id,scope:'member',status:'active'});
+    DB.organization_members.forEach(m=>{if(m.user_id===p.id&&m.scope==='grant')m.status=grants.includes(m.org_id)?'active':'revoked'});
+    grants.forEach(o=>{if(!DB.organization_members.some(m=>m.user_id===p.id&&m.org_id===o&&m.scope==='grant'))DB.organization_members.push({id:uid('om'),user_id:p.id,org_id:o,scope:'grant',status:'active'})});
+    Sync.mark('profiles',p);return}
+  if(tb==='permissions'){const x=upsert('permissions',data);Sync.mark(tb,x);return}
+  const rec=upsert(tb,data);Sync.mark(tb,rec)}
+function listen(ref,tb){return new Promise(res=>{let first=true;const{FS}=FB;
+  const un=FS.onSnapshot(ref,snap=>{let changed=false;snap.docChanges().forEach(ch=>{if(ch.type==='removed')return;applyDoc(tb,ch.doc.data(),ch.doc.id);changed=true});if(first){first=false;res()}else if(changed)uiRefresh()},
+    err=>{console.warn('lecture refusée',tb,err.code);if(first){first=false;res()}});Sync.unsubs.push(un)})}
+async function startListeners(user){const{FS,fs}=FB;const ps=[];const sup=user.role==='super_admin';
+  ['organizations','waste_categories','regulatory_references','permissions','service_providers','provider_authorizations'].forEach(c=>ps.push(listen(FS.collection(fs,c),c)));
+  ps.push(new Promise(res=>{let f=true;Sync.unsubs.push(FS.onSnapshot(FS.doc(fs,'meta','settings'),s=>{if(s.exists()){Object.assign(DB.settings,s.data());Sync.synced.set('meta/settings',stable(DB.settings))}if(f){f=false;res()}else uiRefresh()},()=>{if(f){f=false;res()}}))}));
+  const tabs=[...ORG_TABLES,'profiles'];
+  if(sup)tabs.forEach(t=>ps.push(listen(FS.collectionGroup(fs,t),t)));
+  else{const orgs=[user.org_id,...(user.grants||[])];orgs.forEach(o=>tabs.forEach(t=>ps.push(listen(FS.collection(fs,'orgs',o,t),t))))}
+  await Promise.all(ps)}
+
+/* ---------- Authentification ---------- */
+async function bootstrapAdmin(fu){const{FS,fs}=FB;
+  const bs=await FS.getDoc(FS.doc(fs,'meta','bootstrap'));if(bs.exists())throw new Error("Compte non autorisé : demandez une invitation à votre administrateur.");
+  await FS.setDoc(FS.doc(fs,'users',fu.uid),{id:fu.uid,email:fu.email,full_name:'Super administrateur',phone:'',org_id:'org_adm',status:'active',role:'super_admin',grants:[],created_at:now()});
+  await FS.setDoc(FS.doc(fs,'meta','bootstrap'),{by:fu.uid,ts:now()});
+  DB=newDB();ORG_TYPES.forEach(x=>DB.organization_types.push({id:x.code,code:x.code,label:x.label,kind:x.kind}));
+  DB.organizations.push({id:'org_adm',name:'Administration MEDI-TRACE',type:'platform',code:'ADM',city:'',region:'',address:'',contact_email:fu.email,phone:'',ice:'',if_no:'',rc:'',active:true,fictif:false,created_at:now()});
+  Object.entries(DEFAULT_ROLE_PERMS).forEach(([role,perms])=>DB.permissions.push({id:'perm_'+role,role,perms:[...perms]}));
+  seedReference();DB.waste_categories.forEach(c=>{});
+  DB.profiles.push({id:fu.uid,email:fu.email,full_name:'Super administrateur',phone:'',org_id:'org_adm',status:'active',created_at:now()});DB.user_roles.push({id:uid('ur'),user_id:fu.uid,role:'super_admin'});
+  U=DB.profiles[0];Sync.force=true;log('Initialisation de la plateforme','system','','');Dom.syncProviders();_cache={};await Sync.push();Sync.force=false;U=null;DB=newDB()}
+async function startOnline(fu){
+  const{FS,fs,AU,auth}=FB;await(Sync.outP||Promise.resolve());SIGNED_OUT=false;
+  DB=newDB();ORG_TYPES.forEach(x=>DB.organization_types.push({id:x.code,code:x.code,label:x.label,kind:x.kind}));Sync.synced.clear();
+  let ud;try{ud=await FS.getDoc(FS.doc(fs,'users',fu.uid))}catch(e){ud=null}
+  if(!ud||!ud.exists()){if((fu.email||'').toLowerCase()===ADMIN_EMAIL){await bootstrapAdmin(fu);DB=newDB();ORG_TYPES.forEach(x=>DB.organization_types.push({id:x.code,code:x.code,label:x.label,kind:x.kind}));ud=await FS.getDoc(FS.doc(fs,'users',fu.uid))}
+    else{await AU.signOut(auth);throw new Error("Compte non autorisé : aucun profil n'est associé à cette adresse. Demandez une invitation à votre administrateur.")}}
+  const prof=ud.data();if(!['active','invited'].includes(prof.status)){await AU.signOut(auth);throw new Error('Ce compte est désactivé. Contactez votre administrateur.')}
+  const role=prof.role;delete prof.role;const grants=prof.grants||[];delete prof.grants;
+  DB.profiles.push({...prof,id:fu.uid});DB.user_roles.push({id:uid('ur'),user_id:fu.uid,role});DB.organization_members.push({id:uid('om'),user_id:fu.uid,org_id:prof.org_id,scope:'member',status:'active'});
+  grants.forEach(o=>DB.organization_members.push({id:uid('om'),user_id:fu.uid,org_id:o,scope:'grant',status:'active'}));
+  U=DB.profiles[0];_cache={};
+  await startListeners({org_id:prof.org_id,grants,role});
+  U=byId('profiles',fu.uid);_cache={};
+  if(!orgOf(U.org_id)?.active){await AU.signOut(auth);U=null;throw new Error("L'organisation de ce compte est inactive.")}
+  Sync.baseline();startSession(U);
+  U.last_login=now();if(U.status==='invited')U.status='active';
+  insert('login_history',{email:U.email,user_id:U.id,org_id:U.org_id,ok:true,note:'connexion',ts:now(),ua:navigator.userAgent.slice(0,90)});
+  log('Connexion','session',U.id,U.email);commit();Sync.push()}
+if(ONLINE){
+  /* ---- remplacements des fonctions locales ---- */
+  persist=function(){};
+  const _commit=commit;commit=function(){_commit();Sync.schedule();Sheets.schedule()};
+  const _rc=runCompliance;runCompliance=function(){if(!U||['auditor','external_reader'].includes(roleOf()))return;
+    const before=DB.compliance_alerts.length;_rc();/* les alertes des autres organisations ne sont pas modifiées par ce client */};
+  log=function(action,entity,entity_id,detail){const key=U?.id||'sys';let prev='GENESIS';for(let i=DB.audit_logs.length-1;i>=0;i--){if((DB.audit_logs[i].user_id||'sys')===key){prev=DB.audit_logs[i].hash;break}}
+    const r={id:uid('aud'),ts:now(),user_id:U?.id||null,user_name:U?.full_name||'Système',org_id:U?.org_id||null,action,entity,entity_id:entity_id||'',detail:detail||'',prev_hash:prev};
+    r.hash=h53([prev,r.ts,r.user_id,action,entity,r.entity_id,r.detail].join('|'));DB.audit_logs.push(Object.freeze(r));return r};
+  verifyAudit=function(){const g=groupBy(DB.audit_logs,l=>l.user_id||'sys');let n=0;for(const[k,a]of Object.entries(g)){a.sort((x,y)=>x.ts.localeCompare(y.ts));let prev=a[0].prev_hash;for(const r of a){const h=h53([r.prev_hash,r.ts,r.user_id,r.action,r.entity,r.entity_id,r.detail].join('|'));if(r.hash!==h)return{ok:false,at:n,id:r.id};prev=r.hash;n++}}return{ok:true,count:n}};
+  nextRef=function(prefix,orgId){const o=orgId?orgOf(orgId):null;const y=today().slice(0,4);const code=o?.code||'GEN';const k=`${prefix}-${y}-${code}`;
+    let max=DB.counters[k]||0;['waste_declarations','collection_requests','collection_records','transport_records','reception_records','treatment_records','documents','contracts','invoices'].forEach(t=>DB[t].forEach(r=>{[r.ref,r.number].forEach(s=>{if(s&&s.startsWith(k+'-')){const n=parseInt(s.slice(k.length+1),10);if(n>max)max=n}})}));
+    DB.counters[k]=max+1;return `${k}-${String(max+1).padStart(4,'0')}`};
+  notify=function(orgIds,perm,message,link,exceptUser){[...new Set([].concat(orgIds).filter(Boolean))].forEach(o=>{
+    if(o===U?.org_id){DB.profiles.filter(p=>p.org_id===o&&p.status!=='inactive'&&p.id!==exceptUser&&(!perm||can(perm,p))).forEach(p=>insert('notifications',{user_id:p.id,org_id:o,message,link:link||'',read:false,ts:now()}))}
+    else insert('notifications',{user_id:null,perm:perm||null,org_id:o,sender_org:U?.org_id||null,message,link:link||'',read_by:[],read:false,ts:now()})})};
+  doLogin=async function(email,pw){const{AU,auth}=await fbInit();email=(email||'').trim().toLowerCase();
+    try{await AU.signInWithEmailAndPassword(auth,email,pw)}catch(e){throw new Error(fbErr(e))}
+    try{await startOnline(auth.currentUser)}catch(e){throw new Error(fbErr(e))}return U};
+  restoreSession=()=>false;
+  doLogout=function(reason){if(U){try{log(reason||'Déconnexion','session',U.id,'')}catch(e){}}const sid=sessionStorage.getItem(SS_KEY);sessionStorage.removeItem(SS_KEY);
+    SIGNED_OUT=true;const un=Sync.unsubs.splice(0);Sync.force=true;
+    Sync.outP=Sync.push().catch(()=>{}).then(async()=>{Sync.force=false;un.forEach(f=>{try{f()}catch(e){}});await FB.AU.signOut(FB.auth);DB=newDB();Sync.synced.clear();Sheets.last=0});
+    U=null;_cache={}};
+  Dom.syncProviders=function(){DB.organizations.forEach(o=>{if(!isSuper()&&o.id!==U?.org_id)return;const k=orgType(o.type).kind;if((k==='collector'||k==='treatment')&&!DB.service_providers.some(p=>p.org_id===o.id))insert('service_providers',{org_id:o.id,kind:k,label:o.name,activity:k==='collector'?'Collecte et transport':'Traitement / élimination / valorisation',regions:[o.region],contact:o.contact_email||'',active:true})})};
+  const _set=Dom.settingsSave;Dom.settingsSave=s=>{assert(isSuper(),'En ligne, seul le super administrateur modifie les seuils globaux.');return _set(s)};
+  const _inv=Dom.userInvite;Dom.userInvite=async d=>{Sync.hold++;let p;try{p=_inv(d);const old=p.id;
+      const{A,AU}=FB;const tmp=await fbInit();const sec=A.initializeApp(FIREBASE_CONFIG,'sec'+Date.now());const a2=AU.getAuth(sec);let cred;
+      try{cred=await AU.createUserWithEmailAndPassword(a2,p.email,'Tmp#'+Math.random().toString(36).slice(2)+'Aa1!');await AU.signOut(a2)}finally{try{await A.deleteApp(sec)}catch(e){}}
+      DB.user_roles.filter(r=>r.user_id===old).forEach(r=>r.user_id=cred.user.uid);DB.organization_members.filter(m=>m.user_id===old).forEach(m=>m.user_id=cred.user.uid);p.id=cred.user.uid;p.invite_code=null;
+      Sync.hold--;commit();await Sync.push();await AU.sendPasswordResetEmail(FB.auth,p.email);return Object.assign({},p,{reset_sent:true})}
+    catch(e){Sync.hold=Math.max(0,Sync.hold-1);if(p){DB.profiles=DB.profiles.filter(x=>x!==p);DB.user_roles=DB.user_roles.filter(r=>r.user_id!==p.id&&r.user_id!==undefined);DB.organization_members=DB.organization_members.filter(m=>m.user_id!==p.id)}
+      throw new Error(fbErr(e))}};
+  Dom.userReinvite=async id=>{need('users.manage');const p=userOf(id);assert(isSuper()||p.org_id===U.org_id,'Accès refusé');try{await FB.AU.sendPasswordResetEmail(FB.auth,p.email)}catch(e){throw new Error(fbErr(e))}log('Réinitialisation accès','user',id,'e-mail envoyé');commit();return null};
+  Dom.changePassword=async(o,n)=>{assert(n&&n.length>=10&&/[A-Z]/.test(n)&&/[a-z]/.test(n)&&/\d/.test(n),'Mot de passe : 10 caractères minimum avec majuscule, minuscule et chiffre.');const{AU,auth}=FB;
+    try{await AU.reauthenticateWithCredential(auth.currentUser,AU.EmailAuthProvider.credential(auth.currentUser.email,o));await AU.updatePassword(auth.currentUser,n)}catch(e){throw new Error(fbErr(e))}log('Changement mot de passe','user',U.id,'');commit()};
+  showInvite=function(p){modal({title:'Invitation envoyée',size:'sm',noFooter:true,body:`<div class="notice ok">Un e-mail a été envoyé à <b>${esc(p.email)}</b> pour définir son mot de passe.</div><p class="small muted">Si l'e-mail n'arrive pas (courrier indésirable), utilisez « Réinitialiser l'accès » dans la fiche de l'utilisateur.</p>`})};
+  /* notifications organisationnelles */
+  const myNotifs=()=>DB.notifications.filter(n=>n.user_id===U.id||(n.user_id===null&&n.org_id===U.org_id&&(!n.perm||can(n.perm))));
+  const isRead=n=>n.user_id===U.id?n.read:(n.read_by||[]).includes(U.id);
+  refreshBell=function(){const d=$('#bellDot');if(!d||!U)return;const n=myNotifs().filter(x=>!isRead(x)).length;d.style.display=n?'grid':'none';d.textContent=n>99?'99+':n};
+  ACT.bell=()=>{const p=$('#bellPanel');if(p.innerHTML){p.innerHTML='';return}const ns=myNotifs().sort((a,b)=>b.ts.localeCompare(a.ts)).slice(0,25);
+    p.innerHTML=`<div class="notif">${ns.length?ns.map(n=>`<div class="it ${isRead(n)?'':'un'}" data-act="notif" data-id="${n.id}">${esc(n.message)}<div class="small muted">${fmtDT(n.ts)}</div></div>`).join(''):`<div class="empty">${t('no_notif')}</div>`}${ns.some(n=>!isRead(n))?'<div class="it" data-act="readall" style="text-align:center;color:var(--blue)">Tout marquer comme lu</div>':''}</div>`};
+  const mark=n=>{if(n.user_id===U.id)n.read=true;else{n.read_by=[...(n.read_by||[]),U.id]}};
+  ACT.notif=d=>{const n=byId('notifications',d.id);mark(n);commit();$('#bellPanel').innerHTML='';if(n.link)location.hash=n.link;refreshBell()};
+  ACT.readall=()=>{myNotifs().forEach(n=>{if(!isRead(n))mark(n)});commit();$('#bellPanel').innerHTML='';refreshBell()};
+  /* ---- écrans de connexion ---- */
+  loginView=function(v){const b=$('#loginBox');if(!b)return;
+    if(v==='first'){b.innerHTML=`<h2>Première utilisation</h2><p class="muted">Création du compte <b>super administrateur</b> (réservé à ${esc(ADMIN_EMAIL)}). Si ce compte existe déjà, utilisez la connexion normale.</p><form id="firstForm">${fld({n:'pw',l:'Mot de passe',t:'password',req:true,hint:'10 caractères minimum, majuscule, minuscule, chiffre.'})}<div class="err" id="lerr"></div><button class="btn" style="width:100%;justify-content:center">Créer le compte et initialiser</button></form><p><a data-act="loginview" data-v="login">← Retour</a></p>`;
+      $('#firstForm').onsubmit=async e=>{e.preventDefault();const pw=formData(e.target).pw;try{assert(pw.length>=10&&/[A-Z]/.test(pw)&&/[a-z]/.test(pw)&&/\d/.test(pw),'Mot de passe trop faible.');const{AU,auth}=await fbInit();
+        try{await AU.createUserWithEmailAndPassword(auth,ADMIN_EMAIL,pw)}catch(x){throw new Error(fbErr(x))}await startOnline(auth.currentUser);location.hash='#/dashboard';boot()}catch(x){$('#lerr').textContent=x.message}};return}
+    b.innerHTML=`<h2>Connexion</h2><p class="muted">Accédez à votre espace sécurisé.</p><form id="loginForm">${fld({n:'email',l:t('email'),t:'email',req:true,attrs:'autocomplete="username"'})}${fld({n:'pw',l:t('password'),t:'password',req:true,attrs:'autocomplete="current-password"'})}<div class="err" id="lerr"></div><button class="btn" style="width:100%;justify-content:center">${t('login')}</button></form>
+    <p class="small"><a data-act="resetpw">Mot de passe oublié ?</a> · <a data-act="loginview" data-v="first">Première utilisation (super administrateur)</a></p><p class="small">Langue : ${['fr','en','ar'].map(l=>`<a data-act="lang" data-l="${l}" style="${l===LANG?'font-weight:700':''}">${l.toUpperCase()}</a>`).join(' | ')} · <a data-act="setmode" data-m="demo">Mode démonstration (local)</a></p>`;
+    $('#loginForm').onsubmit=async e=>{e.preventDefault();const d=formData(e.target);const btn=$('button',e.target);btn.disabled=true;try{await doLogin(d.email,d.pw);location.hash='#/dashboard';boot()}catch(x){$('#lerr').textContent=x.message}finally{btn.disabled=false}}};
+  ACT.resetpw=async()=>{const em=($('#f_email')?.value||'').trim();if(!em){$('#lerr').textContent="Saisissez d'abord votre adresse e-mail.";return}try{const{AU,auth}=await fbInit();await AU.sendPasswordResetEmail(auth,em);toast('Si ce compte existe, un e-mail de réinitialisation a été envoyé.','ok')}catch(e){$('#lerr').textContent=fbErr(e)}};
+  boot=async function(){try{setLang(LANG);if(U){renderShell();render();return}if(SIGNED_OUT){renderLogin();return}
+      document.body.innerHTML='<div style="padding:40px;text-align:center;color:#12304A">Connexion au service en ligne…</div>';
+      const{AU,auth}=await fbInit();const fu=await new Promise(res=>{const un=AU.onAuthStateChanged(auth,u=>{un();res(u)})});
+      if(fu){try{await startOnline(fu);renderShell();render();return}catch(e){renderLogin();toast(fbErr(e),'err');return}}
+      renderLogin()}
+    catch(e){console.error(e);document.body.innerHTML=`<pre style="padding:20px;color:#b00;white-space:pre-wrap">Service en ligne injoignable : ${esc(e.message)}\n\nVérifiez votre connexion. Vous pouvez aussi utiliser le mode démonstration local.</pre><p style="padding:0 20px"><a href="#" onclick="localStorage.setItem('meditrace_mode','demo');location.reload();return false">Ouvrir le mode démonstration</a></p>`}};
+  FILES.get=async id=>Google.download(id);
+  storeFile=async function(f){const err=await validateFile(f);if(err)throw new Error(`${f.name} : ${err}`);const org=myOrg();
+    if(!org.drive_folder_id)throw new Error("Google Drive n'est pas configuré pour votre organisation : un administrateur doit le connecter (Paramètres › Google Drive / Sheets).");
+    const ext=(f.name.split('.').pop()||'').toLowerCase();const r=await Google.upload(f,org.drive_folder_id);return{file_id:r.id,drive:true,link:r.webViewLink||'',name:safeName(f.name),size:+r.size||f.size,mime:ALLOWED_EXT[ext],ext}};
+  const _dc=Dom.docCreate;Dom.docCreate=(m,fi)=>{const d=_dc(m,fi);if(fi?.drive&&d.shared_with.length)Google.shareToOrgs(fi.file_id,d.shared_with);return d};
+  const _ds=Dom.docShare;Dom.docShare=(id,orgs)=>{_ds(id,orgs);const d=byId('documents',id);d.versions.filter(v=>v.drive).forEach(v=>Google.shareToOrgs(v.file_id,d.shared_with))};
+}
+
+/* ---------- Google Drive ---------- */
+const Google={tok:null,exp:0,client:null,
+  load(){return new Promise((res,rej)=>{if(window.google?.accounts?.oauth2)return res();const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.onload=res;s.onerror=()=>rej(new Error('Google Identity Services indisponible'));document.head.appendChild(s)})},
+  valid(){return this.tok&&Date.now()<this.exp-60000},
+  async token(interactive=true){if(this.valid())return this.tok;if(!interactive)return null;await this.load();
+    return new Promise((res,rej)=>{this.client=this.client||google.accounts.oauth2.initTokenClient({client_id:GOOGLE_CLIENT_ID,scope:GSCOPES,callback:()=>{}});
+      this.client.callback=r=>{if(r.error)return rej(new Error('Autorisation Google refusée : '+r.error));this.tok=r.access_token;this.exp=Date.now()+(+r.expires_in||3600)*1000;res(this.tok)};
+      this.client.error_callback=e=>rej(new Error("Fenêtre Google bloquée ou fermée ("+(e.type||'erreur')+"). Autorisez les pop-ups puis cliquez sur « Connecter Google »."));
+      this.client.requestAccessToken({prompt:this.tok?'':'consent',login_hint:U?.email})})},
+  async api(url,opt={},interactive=true){const tk=await this.token(interactive);if(!tk)throw new Error('Google non connecté : Paramètres › Google Drive / Sheets › Connecter Google.');
+    const r=await fetch(url,{...opt,headers:{Authorization:'Bearer '+tk,...(opt.headers||{})}});if(!r.ok){let m=r.statusText;try{m=(await r.json()).error.message}catch(e){}throw new Error('Google : '+m+' ('+r.status+')')}return r},
+  async upload(file,folder){const fd=new FormData();fd.append('metadata',new Blob([JSON.stringify({name:safeName(file.name),parents:[folder]})],{type:'application/json'}));fd.append('file',file);
+    return(await this.api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,mimeType,webViewLink',{method:'POST',body:fd})).json()},
+  async download(id){return(await this.api(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media`)).blob()},
+  async mkfolder(name){return(await this.api('https://www.googleapis.com/drive/v3/files?fields=id,webViewLink',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,mimeType:'application/vnd.google-apps.folder'})})).json()},
+  async share(fileId,emails,role='writer'){let ok=0;for(const e of emails){try{await this.api(`https://www.googleapis.com/drive/v3/files/${fileId}/permissions?sendNotificationEmail=false`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'user',role,emailAddress:e})});ok++}catch(x){console.warn('partage',e,x.message)}}return ok},
+  async shareToOrgs(fileId,orgIds){const emails=[...new Set(orgIds.flatMap(o=>orgOf(o)?.drive_emails||[]))];if(!emails.length){toast("Document déposé, mais aucune adresse Google n'est enregistrée pour les organisations destinataires : partagez-le manuellement depuis Drive.",'err');return}
+    try{await this.share(fileId,emails,'reader')}catch(e){toast('Partage Drive impossible : '+e.message,'err')}}};
+const Sheets={timer:null,last:0,
+  schedule(){if(!ONLINE||!U)return;const o=myOrg();if(!o?.sheet_id||!Google.valid())return;clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(false).catch(e=>console.warn('sheets',e.message)),6000)},
+  tabs(){const dn=d=>[d.ref,orgName(d.org_id),catOf(d.category_id)?.label,d.service,d.declared_at,d.quantity,d.unit,DECL_ST[d.status][0]];
+    return{'Déclarations':[['Référence','Établissement','Catégorie','Service','Date','Quantité','Unité','Statut'],...V.decls().map(dn)],
+    'Demandes':[['Référence','Établissement','Prestataire','Installation','Déclarations','Date souhaitée','Planifiée','Statut'],...V.reqs().map(r=>[r.ref,orgName(r.org_id),orgName(r.provider_org_id),orgName(r.treatment_org_id),r.declaration_ids.map(i=>byId('waste_declarations',i)?.ref).join(' ; '),r.desired_date,r.planned_date||'',REQ_ST[r.status][0]])],
+    'Stock documentaire':[['Déclaration','Établissement','Catégorie','Déclaré','Pris en charge','Écart','Unité','Depuis'],...V.storage().filter(s=>s.status!=='annule').map(s=>[byId('waste_declarations',s.declaration_id)?.ref,orgName(s.org_id),catOf(s.category_id)?.label,s.qty_declared,s.qty_taken,s.qty_declared-s.qty_taken,s.unit,s.stored_since])],
+    'Collectes':[['Réf.','Demande','Date','Bordereau','Déclaré','Pris en charge'],...V.rec('collection_records').map(c=>[c.ref,byId('collection_requests',c.request_id)?.ref,c.ts,c.bordereau_no,sum(c.lines,l=>l.qty_declared),sum(c.lines,l=>l.qty_taken)])],
+    'Réceptions':[['Réf.','Demande','Date','Résultat','Quantité reçue'],...V.rec('reception_records').map(c=>[c.ref,byId('collection_requests',c.request_id)?.ref,c.received_at,c.status,sum(c.lines,l=>l.qty_received)])],
+    'Traitements':[['Réf.','Demande','Date','Procédé','Issue','Quantité'],...V.rec('treatment_records').map(c=>[c.ref,byId('collection_requests',c.request_id)?.ref,c.treated_at,c.method,c.outcome,c.qty_treated])],
+    'Documents':[['Référence','Titre','Type','Organisation','Créé le','Expire le','Validation'],...V.docs().map(d=>[d.ref,d.title,DOC_TYPES[d.type].label,orgName(d.org_id),d.created_at.slice(0,10),d.expires_at||'',VAL_ST[d.validation][0]])],
+    'Factures':[['N°','Émetteur','Client','Émission','Échéance','TTC','Payé','Statut'],...V.invoices().map(i=>[i.number||'',orgName(i.issuer_org_id),i.client_name,i.issue_date,i.due_date,i.total_ttc,i.paid,INV_ST[i.status][0]])]}},
+  async create(title){const names=Object.keys(this.tabs());const r=await Google.api('https://sheets.googleapis.com/v4/spreadsheets?fields=spreadsheetId,spreadsheetUrl',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({properties:{title},sheets:names.map(n=>({properties:{title:n}}))})});return r.json()},
+  async sync(interactive){const o=myOrg();if(!o?.sheet_id)throw new Error("Aucune feuille Google liée à l'organisation.");const T=this.tabs();const id=o.sheet_id;
+    await Google.api(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values:batchClear`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ranges:Object.keys(T).map(n=>`'${n}'`)})},interactive);
+    await Google.api(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values:batchUpdate`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({valueInputOption:'RAW',data:Object.entries(T).map(([n,v])=>({range:`'${n}'!A1`,values:v.map(r=>r.map(c=>c==null?'':c))}))})},interactive);this.last=Date.now()}};
+function googleTab(){const o=myOrg();const admin=can('users.manage')||isSuper();
+  const link=(u,l)=>u?`<a href="${esc(u)}" target="_blank" rel="noopener">${l}</a>`:'<span class="muted">non configuré</span>';
+  return`<div class="grid g2"><div class="card"><h3>Connexion Google</h3><p>État : ${Google.valid()?badge('Connecté (session en cours)','green'):badge('Non connecté','amber')}</p><p class="small muted">L'autorisation Google dure environ 1 heure. Reconnectez-vous ici si l'envoi de documents échoue. Compte utilisé : <b>${esc(U.email)}</b> (doit être un compte Google).</p><button class="btn" data-act="gConnect">Connecter Google</button></div>
+  <div class="card"><h3>Espace de l'organisation « ${esc(o.name)} »</h3><dl class="kv"><dt>Dossier Drive</dt><dd>${link(o.drive_folder_id&&'https://drive.google.com/drive/folders/'+o.drive_folder_id,'Ouvrir le dossier')}</dd><dt>Feuille Sheets</dt><dd>${link(o.sheet_id&&'https://docs.google.com/spreadsheets/d/'+o.sheet_id,'Ouvrir la feuille')}</dd><dt>Membres autorisés</dt><dd>${esc((o.drive_emails||[]).join(', ')||'—')}</dd></dl>
+  ${admin?`<div class="btnrow"><button class="btn" data-act="gSetup">${o.drive_folder_id?'Recréer / compléter':'Créer le dossier et la feuille'}</button>${o.drive_folder_id?`<button class="btn sec" data-act="gShare">Partager avec les membres</button>`:''}${o.sheet_id?`<button class="btn sec" data-act="gSync">Synchroniser maintenant</button>`:''}</div>`:'<p class="muted">Seul un administrateur de votre organisation peut configurer Drive et Sheets.</p>'}</div></div>
+  <div class="notice warn" style="margin-top:16px">Les documents sont stockés dans le Drive Google de votre organisation (Drive est l'unique stockage en ligne). Pour que les prestataires et auditeurs ouvrent un document partagé, leur adresse e-mail doit être enregistrée dans « Membres autorisés » de <b>leur</b> organisation. Tant que l'application Google est en mode « Test », seuls les comptes déclarés comme utilisateurs de test peuvent se connecter à Drive.</div>`}
+ACT.gConnect=async()=>{await Google.token(true);toast('Google connecté.','ok');render()};
+ACT.gSetup=async()=>{const o=myOrg();await Google.token(true);const patchO={};
+  if(!o.drive_folder_id){const f=await Google.mkfolder('MEDI-TRACE — '+o.name);patchO.drive_folder_id=f.id}
+  if(!o.sheet_id){const s=await Sheets.create('MEDI-TRACE — '+o.name+' — Registres');patchO.sheet_id=s.spreadsheetId}
+  const emails=[...new Set(DB.profiles.filter(p=>p.org_id===o.id&&p.status!=='inactive').map(p=>p.email))];patchO.drive_emails=emails;Object.assign(o,patchO);log('Configuration Google','organization',o.id,'Drive/Sheets');commit();
+  if(o.drive_folder_id)await Google.share(o.drive_folder_id,emails.filter(e=>e!==U.email));if(o.sheet_id)await Google.share(o.sheet_id,emails.filter(e=>e!==U.email));
+  await Sheets.sync(true);toast('Dossier Drive et feuille créés, membres partagés.','ok');render()};
+ACT.gShare=()=>{const o=myOrg();modal({title:'Partager avec les membres',size:'sm',body:fld({n:'emails',l:'Adresses Google autorisées (une par ligne)',t:'textarea',v:(o.drive_emails||[]).join('\n')})+'<div class="small muted">Ces adresses reçoivent l\'accès en édition au dossier et à la feuille de l\'organisation, et peuvent recevoir des documents partagés.</div>',
+  onSubmit:async f=>{const emails=[...new Set(f.emails.split(/[\s,;]+/).map(x=>x.trim().toLowerCase()).filter(x=>/^\S+@\S+\.\S+$/.test(x)))];await Google.token(true);
+    if(o.drive_folder_id)await Google.share(o.drive_folder_id,emails.filter(e=>e!==U.email));if(o.sheet_id)await Google.share(o.sheet_id,emails.filter(e=>e!==U.email));o.drive_emails=emails;commit();toast('Partage mis à jour.','ok');render()}})};
+ACT.gSync=async()=>{await Sheets.sync(true);toast('Feuille synchronisée.','ok')};
 /* ================= Données de démonstration (toutes FICTIVES) ================= */
 async function seedDB(){
   DB=newDB();CLOCK=null;U=null;_cache={};
@@ -1226,29 +1455,7 @@ async function seedDB(){
   for(const[id,email,full_name,org_id,role]of users){const salt=uid('s');DB.profiles.push({id,email,full_name,org_id,phone:'',status:'active',salt,pw_hash:await pwHash('Demo@2026',salt),demo:true,created_at:now()});DB.user_roles.push({id:uid('ur'),user_id:id,role});DB.organization_members.push({id:uid('om'),user_id:id,org_id,scope:'member',status:'active'})}
   ['org_hpk','org_clr','org_lbs'].forEach(o=>DB.organization_members.push({id:uid('om'),user_id:'u_aud',org_id:o,scope:'grant',status:'active',granted_by:'u_admin'}));
   DB.organization_members.push({id:uid('om'),user_id:'u_ext',org_id:'org_hpk',scope:'grant',status:'active',granted_by:'u_admin'});
-  /* Références réglementaires (résumés indicatifs — texte officiel de référence) */
-  const URL_DEC='https://www.sante.gov.ma/Reglementation/GESTIONETELIMINATIONDESDECHETS/2-09-139.pdf',D='Décret n° 2-09-139 du 21 mai 2009 (gestion des déchets médicaux et pharmaceutiques)';
-  [['ref_art3','Art. 3','Classification en quatre catégories : (1) risques infectieux, objets piquants/tranchants, produits sanguins ; (2) médicaments et produits chimiques/biologiques périmés, cytostatiques/cytotoxiques ; (3) organes et tissus identifiables ; (4) assimilés aux ordures ménagères.'],
-   ['ref_art4','Art. 4','Système de gestion interne (unité responsable, personnel formé, registre des quantités et catégories). Allègement pour moins de 10 kg/jour de catégories 1 et 2.'],
-   ['ref_art6','Art. 6 à 9','Tri à la source, emballage, étiquetage, stockage et conditions du local de stockage.'],
-   ['ref_art10','Art. 10','Autorisation de collecte et de transport délivrée par l\'autorité chargée de la santé ; renouvellement à demander au moins trois mois avant l\'expiration.'],
-   ['ref_art12','Art. 12 à 13','Étiquetage des conteneurs des catégories 1 et 2 ; application de la réglementation sur les marchandises dangereuses.'],
-   ['ref_art14','Art. 14','Bordereau de suivi en cinq exemplaires (annexe I), signatures successives, rapports mensuels, conservation au moins cinq ans.'],
-   ['ref_art15','Art. 15 à 16','Obligations de l\'expéditeur : étiquetage, vérification de l\'autorisation du destinataire, certificat d\'acceptation préalable (annexe II), recours à un collecteur-transporteur autorisé.'],
-   ['ref_art17','Art. 17 à 18','Obligations du collecteur-transporteur (dont information en cas de retard de deux jours) et du destinataire (réception, signature, refus motivé, alerte des autorités).'],
-   ['ref_art20','Art. 20 à 21','Traitement par procédés appropriés ; inhumation des organes identifiables ; traitement comme déchet ménager après procédé agréé attestant l\'absence de risque.'],
-   ['ref_art22','Art. 22 à 23','Gestion confiée à un tiers : cahier des charges ou contrat approuvé ; renvoi à des arrêtés conjoints (gestion interne, stockage, techniques de traitement).']]
-   .forEach(([id,article,summary])=>DB.regulatory_references.push({id,title:D,reference:'Décret n° 2-09-139 — B.O.',article,summary,url:URL_DEC,verified:false}));
-  const RD=['certificat_acceptation_prealable','bordereau_suivi','certificat_traitement'];
-  [['cat_1a','Art.3 – Cat.1(a)','Déchets à risques infectieux','Déchets présentant un risque infectieux','dangereux','Catégorie 1','Traitement par installation autorisée',RD,'ref_art3'],
-   ['cat_1b','Art.3 – Cat.1(b)','Objets piquants ou tranchants','Objets piquants ou tranchants usagés','dangereux','Catégorie 1','Traitement par installation autorisée',RD,'ref_art3'],
-   ['cat_1c','Art.3 – Cat.1(c)','Produits sanguins inutilisés ou périmés','Produits sanguins inutilisés ou périmés','dangereux','Catégorie 1','Traitement par installation autorisée',RD,'ref_art3'],
-   ['cat_2a','Art.3 – Cat.2(a)','Médicaments et produits chimiques ou biologiques périmés','Médicaments et produits chimiques ou biologiques périmés ou inutilisés (pharmaceutiques / chimiques)','dangereux','Catégorie 2','Filière spécifique pharmaceutique / chimique',RD,'ref_art3'],
-   ['cat_2b','Art.3 – Cat.2(b)','Déchets cytostatiques et cytotoxiques','Déchets cytostatiques et cytotoxiques','dangereux','Catégorie 2','Filière spécifique',RD,'ref_art3'],
-   ['cat_3','Art.3 – Cat.3','Organes et tissus (anatomiques)','Organes et tissus humains ou animaux aisément identifiables','dangereux','Catégorie 3','Selon art. 20 (inhumation / traitement)',RD,'ref_art3'],
-   ['cat_4','Art.3 – Cat.4','Déchets assimilés aux ordures ménagères','Déchets assimilés aux déchets ménagers','non_dangereux','Catégorie 4','Collecte des déchets ménagers et assimilés (art. 11)',[],'ref_art3']]
-   .forEach(([id,code,label,description,hazard,classification,channel,docs,ref])=>DB.waste_categories.push({id,code,label,description,hazard,classification,channel,required_docs:docs,doc_requirements:docs.length?'Pré-paramétrage fondé sur les art. 14-15 — à valider par l\'administrateur.':'',active:true,verified:false,ref_id:ref}));
-  DB.waste_categories.push({id:'cat_oth',code:'À RENSEIGNER',label:'Autres catégories réglementaires',description:'À compléter par l\'administrateur à partir des textes officiels (ex. arrêtés conjoints, art. 23).',hazard:'dangereux',classification:'',channel:'',required_docs:[],doc_requirements:'',active:false,verified:false,ref_id:null});
+  seedReference();
   Dom.syncProviders();
   const ago=n=>new Date(Date.now()-n*864e5).toISOString();
   const as=(id,n,fn)=>{U=userOf(id);_cache={};CLOCK=ago(n);return fn()};
@@ -1291,6 +1498,32 @@ async function seedDB(){
   as('u_aud',200,()=>Dom.inspection({org_id:'org_hpk',date:today(),authority:'Autorité de contrôle fictive',reference:'FICTIF-PV-001',result:'conforme',notes:'Contrôle fictif de démonstration'}));
   }catch(e){console.error('seed billing',e)}
   CLOCK=null;U=null;_cache={};commit();
+}
+
+function seedReference(){
+  /* Références réglementaires (résumés indicatifs — texte officiel de référence) */
+  const URL_DEC='https://www.sante.gov.ma/Reglementation/GESTIONETELIMINATIONDESDECHETS/2-09-139.pdf',D='Décret n° 2-09-139 du 21 mai 2009 (gestion des déchets médicaux et pharmaceutiques)';
+  [['ref_art3','Art. 3','Classification en quatre catégories : (1) risques infectieux, objets piquants/tranchants, produits sanguins ; (2) médicaments et produits chimiques/biologiques périmés, cytostatiques/cytotoxiques ; (3) organes et tissus identifiables ; (4) assimilés aux ordures ménagères.'],
+   ['ref_art4','Art. 4','Système de gestion interne (unité responsable, personnel formé, registre des quantités et catégories). Allègement pour moins de 10 kg/jour de catégories 1 et 2.'],
+   ['ref_art6','Art. 6 à 9','Tri à la source, emballage, étiquetage, stockage et conditions du local de stockage.'],
+   ['ref_art10','Art. 10','Autorisation de collecte et de transport délivrée par l\'autorité chargée de la santé ; renouvellement à demander au moins trois mois avant l\'expiration.'],
+   ['ref_art12','Art. 12 à 13','Étiquetage des conteneurs des catégories 1 et 2 ; application de la réglementation sur les marchandises dangereuses.'],
+   ['ref_art14','Art. 14','Bordereau de suivi en cinq exemplaires (annexe I), signatures successives, rapports mensuels, conservation au moins cinq ans.'],
+   ['ref_art15','Art. 15 à 16','Obligations de l\'expéditeur : étiquetage, vérification de l\'autorisation du destinataire, certificat d\'acceptation préalable (annexe II), recours à un collecteur-transporteur autorisé.'],
+   ['ref_art17','Art. 17 à 18','Obligations du collecteur-transporteur (dont information en cas de retard de deux jours) et du destinataire (réception, signature, refus motivé, alerte des autorités).'],
+   ['ref_art20','Art. 20 à 21','Traitement par procédés appropriés ; inhumation des organes identifiables ; traitement comme déchet ménager après procédé agréé attestant l\'absence de risque.'],
+   ['ref_art22','Art. 22 à 23','Gestion confiée à un tiers : cahier des charges ou contrat approuvé ; renvoi à des arrêtés conjoints (gestion interne, stockage, techniques de traitement).']]
+   .forEach(([id,article,summary])=>DB.regulatory_references.push({id,title:D,reference:'Décret n° 2-09-139 — B.O.',article,summary,url:URL_DEC,verified:false}));
+  const RD=['certificat_acceptation_prealable','bordereau_suivi','certificat_traitement'];
+  [['cat_1a','Art.3 – Cat.1(a)','Déchets à risques infectieux','Déchets présentant un risque infectieux','dangereux','Catégorie 1','Traitement par installation autorisée',RD,'ref_art3'],
+   ['cat_1b','Art.3 – Cat.1(b)','Objets piquants ou tranchants','Objets piquants ou tranchants usagés','dangereux','Catégorie 1','Traitement par installation autorisée',RD,'ref_art3'],
+   ['cat_1c','Art.3 – Cat.1(c)','Produits sanguins inutilisés ou périmés','Produits sanguins inutilisés ou périmés','dangereux','Catégorie 1','Traitement par installation autorisée',RD,'ref_art3'],
+   ['cat_2a','Art.3 – Cat.2(a)','Médicaments et produits chimiques ou biologiques périmés','Médicaments et produits chimiques ou biologiques périmés ou inutilisés (pharmaceutiques / chimiques)','dangereux','Catégorie 2','Filière spécifique pharmaceutique / chimique',RD,'ref_art3'],
+   ['cat_2b','Art.3 – Cat.2(b)','Déchets cytostatiques et cytotoxiques','Déchets cytostatiques et cytotoxiques','dangereux','Catégorie 2','Filière spécifique',RD,'ref_art3'],
+   ['cat_3','Art.3 – Cat.3','Organes et tissus (anatomiques)','Organes et tissus humains ou animaux aisément identifiables','dangereux','Catégorie 3','Selon art. 20 (inhumation / traitement)',RD,'ref_art3'],
+   ['cat_4','Art.3 – Cat.4','Déchets assimilés aux ordures ménagères','Déchets assimilés aux déchets ménagers','non_dangereux','Catégorie 4','Collecte des déchets ménagers et assimilés (art. 11)',[],'ref_art3']]
+   .forEach(([id,code,label,description,hazard,classification,channel,docs,ref])=>DB.waste_categories.push({id,code,label,description,hazard,classification,channel,required_docs:docs,doc_requirements:docs.length?'Pré-paramétrage fondé sur les art. 14-15 — à valider par l\'administrateur.':'',active:true,verified:false,ref_id:ref}));
+  DB.waste_categories.push({id:'cat_oth',code:'À RENSEIGNER',label:'Autres catégories réglementaires',description:'À compléter par l\'administrateur à partir des textes officiels (ex. arrêtés conjoints, art. 23).',hazard:'dangereux',classification:'',channel:'',required_docs:[],doc_requirements:'',active:false,verified:false,ref_id:null});
 }
 /* ================= Démarrage ================= */
 async function boot(){
